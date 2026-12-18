@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Тренажёр</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#12141a;color:#e6e8ee;font:14px -apple-system,"Segoe UI",Roboto,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 14px;background:#1c1f29;border-bottom:1px solid #2d3242}
+.bar label{display:flex;align-items:center;gap:6px;color:#b4bccd}
+button,select,input[type=number]{background:#2b3142;color:#fff;border:1px solid #465069;border-radius:6px;padding:6px 10px;font:inherit}
+button{cursor:pointer}button:hover{background:#384056}
+#play{background:#2563eb;border-color:#2563eb;font-weight:600;min-width:104px}
+input[type=number]{width:58px}input[type=range]{accent-color:#3b82f6}
+:focus-visible{outline:2px solid #fbbf24;outline-offset:1px}
+#sheet{position:relative;background:#fff;overflow:hidden;margin:0 auto;flex:none}
+#sheet img{position:absolute;transform-origin:0 0;max-width:none}
+#hl{position:absolute;top:0;bottom:0;background:rgba(251,191,36,.25)}
+#cur{position:absolute;top:0;bottom:0;width:2px;background:#dc2626}
+#stage{flex:1;min-height:0;position:relative}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#back{color:#9cc2ff;font-size:20px;text-decoration:none;padding:4px 10px}
+#msg{flex:1 1 260px;min-width:0;display:flex;justify-content:space-between;gap:12px;color:#cbd2e0;white-space:nowrap}
+#hint{overflow:hidden;text-overflow:ellipsis}
+.bar{position:relative;z-index:5}
+#opts{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+#opts[hidden]{display:none}
+@media(max-width:700px),(max-height:500px){
+ .bar{padding:5px 8px;gap:6px 8px}input,select{font-size:16px!important}
+ /* на телефоне настройки открываются поверх, клавиатура не сжимается */
+ #opts{position:absolute;top:100%;left:0;right:0;padding:10px 8px;background:#1c1f29;border-bottom:1px solid #465069;max-height:calc(100dvh - 60px);overflow:auto}
+}
+</style></head><body>
+<div class="bar">
+<a id="back" href="index.html" aria-label="К списку мелодий">←</a>
+<button id="play">▶ Старт</button>
+<button id="gear" aria-expanded="true" aria-controls="opts">Настройки ▴</button>
+<button id="full" aria-label="Во весь экран" title="Во весь экран">⛶</button>
+<div id="msg"><span id="hint"></span><span id="stat"></span></div>
+<div id="opts">
+<button id="home">⏮ В начало</button>
+<label>Режим <select id="mode"><option value="learn">Учить (ждёт меня)</option><option value="listen">Слушать</option></select></label>
+<label>Руки <select id="hands"><option value="B">Обе</option><option value="R">Правая</option><option value="L">Левая</option></select></label>
+<label>Темп <input type="range" id="bpm" min="30" max="130" value="84"><b id="bpmv">84</b></label>
+<label>Часть <select id="sect"></select></label>
+<label>Такты <input type="number" id="from" min="1" value="1">–<input type="number" id="to" min="1"></label>
+<label><input type="checkbox" id="loop"> Повторять</label>
+<label>Звук <select id="snd"><option value="pc">Компьютер</option><option value="midi">Синтезатор</option><option value="off">Выкл</option></select></label>
+<label>Ноты <select id="names"><option value="ru">До Ре Ми</option><option value="en">C D E</option></select></label>
+<label><input type="checkbox" id="showsheet" checked> Лист</label>
+<button id="midi">Подключить MIDI</button>
+</div>
+</div>
+<div id="sheet"><img id="img" alt="Строка нот, которая сейчас играется"><div id="hl"></div><div id="cur"></div></div>
+<div id="stage"><canvas id="c"></canvas></div>
+<script>
+const $=id=>document.getElementById(id);
+const id=new URLSearchParams(location.search).get('song')||'';
+if(!/^[a-z0-9-]+$/.test(id))location.replace('index.html');
+else{const s=document.createElement('script');s.src='songs/'+id+'.js';s.onload=start;s.onerror=()=>$('hint').textContent='Мелодия не найдена';document.head.append(s)}
+function start(){
+const SONG=window.SONG,SCORE=SONG.score,SYS=SONG.systems,IMG=SONG.images,N=SCORE.bars.length;
+document.title=SONG.artist+' — '+SONG.title;
+for(const k of['from','to'])$(k).max=N;$('to').value=N;$('bpm').value=$('bpmv').textContent=SONG.bpm;
+let LO=36,HI=96;const BLACK=[1,3,6,8,10],isB=m=>BLACK.includes(m%12);
+const RU=['До','До♯','Ре','Ре♯','Ми','Фа','Фа♯','Соль','Соль♯','Ля','Ля♯','Си'],EN=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+const name=m=>($('names').value=='ru'?RU:EN)[m%12];
+// Ферматы: [начало, конец, во сколько раз дольше]
+const B=SCORE.bars,FERM=SONG.holds;
+const warp=b=>FERM.reduce((s,[a,z,k])=>s+Math.max(0,Math.min(b,z)-a)*(k-1),b);
+const notes=SCORE.notes.map(n=>({...n,s:warp(n.t),e:warp(n.t+n.d)}));
+const barS=[...B,SCORE.end].map(warp),END=warp(SCORE.end);
+const groups=[];for(const n of notes){const g=groups.at(-1);if(g&&g.s==n.s)g.n.push(n);else groups.push({s:n.s,n:[n]})}
+let pos=0,playing=false,gi=0,hit=new Set(),waiting=false,last=0,pressed=new Map(),wrong=new Map(),good=0,bad=0;
+const sounding=new Map();
+const learn=()=>$('mode').value=='learn',mine=n=>$('hands').value=='B'||n.h==$('hands').value;
+const need=g=>g.n.filter(mine).map(n=>n.m);
+const rs=()=>barS[+$('from').value-1],re=()=>barS[+$('to').value];
+const barAt=p=>{let i=0;while(i<N-1&&barS[i+1]<=p+1e-6)i++;return i};
+// ---- звук
+let ac,master,midiIn=[],midiOut=null;
+function audio(){if(!ac){ac=new AudioContext();master=ac.createDynamicsCompressor();const g=ac.createGain();g.gain.value=.5;master.connect(g);g.connect(ac.destination)}if(ac.state=='suspended')ac.resume()}
+function voice(m,v){
+ const mode=$('snd').value;
+ if(mode=='off')return null;
+ if(mode=='midi'){if(!midiOut)return null;const o=midiOut;o.send([0x90,m,Math.round(v*110)]);return()=>o.send([0x80,m,0])}
+ audio();const t=ac.currentTime,f=440*2**((m-69)/12),g=ac.createGain();g.connect(master);g.gain.value=v;
+ const os=[[1,.5,2.6],[2,.22,1.6],[3,.1,1],[4,.05,.7]].map(([k,a,d])=>{const o=ac.createOscillator(),x=ac.createGain();o.frequency.value=f*k*(1+.0003*k*k);x.gain.setValueAtTime(0,t);x.gain.linearRampToValueAtTime(a,t+.006);x.gain.setTargetAtTime(0,t+.006,d*(60/m));o.connect(x);x.connect(g);o.start(t);o.stop(t+15);return o});
+ return()=>{const n=ac.currentTime;g.gain.setTargetAtTime(0,n,.09);os.forEach(o=>o.stop(n+.7))}}
+function silence(){for(const f of sounding.values())f&&f();sounding.clear()}
+function soundOn(n){sounding.set(n,voice(n.m,n.v))}
+// ---- ход игры
+function seek(p){silence();pos=p;hit.clear();waiting=false;gi=groups.findIndex(g=>g.s>=p-1e-6);if(gi<0)gi=groups.length}
+function setPlay(v){playing=v;if(v){if($('snd').value=='pc')audio();if(pos>=re()-1e-6||pos<rs()-1e-6)seek(rs())}else silence();$('play').textContent=v?'⏸ Пауза':'▶ Старт'}
+function fire(g){for(const n of g.n)if(learn()?!mine(n):mine(n))soundOn(n)}
+function tick(now){
+ const dt=Math.min(.1,(now-last)/1000)*$('bpm').value/60;last=now;
+ if(playing){
+  let target=pos+dt;waiting=false;
+  while(gi<groups.length&&groups[gi].s<=target&&groups[gi].s<re()-1e-6){
+   const g=groups[gi];
+   if(!g.fired){g.fired=true;fire(g)}
+   if(learn()&&need(g).some(m=>!hit.has(m))){target=g.s;waiting=true;break}
+   g.fired=false;hit.clear();gi++}
+  pos=target;
+  for(const[n,f]of sounding)if(n.e<=pos){f&&f();sounding.delete(n)}
+  if(pos>=re()-1e-6){if($('loop').checked){reset();seek(rs())}else{pos=re();setPlay(false)}}
+ }
+ draw();requestAnimationFrame(tick)}
+const reset=()=>groups.forEach(g=>g.fired=false);
+function keyDown(m,fromMidi){
+ if(!fromMidi)pressed.set(m,voice(m,.7));else pressed.set(m,null);
+ if(!playing||!learn())return;
+ // клавишу можно нажать чуть раньше, чем нота дойдёт до клавиатуры
+ const g=groups[gi];
+ if(g&&g.s-pos<.4&&need(g).includes(m)&&!hit.has(m)){hit.add(m);good++}
+ else{bad++;wrong.set(m,performance.now()+350)}}
+function keyUp(m){const f=pressed.get(m);f&&f();pressed.delete(m)}
+function step(){const g=groups[gi];if(waiting&&g)for(const n of g.n)if(mine(n)&&!hit.has(n.m)){hit.add(n.m);soundOn(n)}}
+// ---- MIDI
+async function connect(){
+ if(!navigator.requestMIDIAccess){$('midi').textContent='MIDI: откройте в Chrome';return}
+ try{const a=await navigator.requestMIDIAccess();
+  const upd=()=>{midiIn=[...a.inputs.values()];midiOut=[...a.outputs.values()][0]||null;
+   midiIn.forEach(i=>i.onmidimessage=e=>{const[c,n,v]=e.data,k=c&0xf0;if(k==0x90&&v>0)keyDown(n,true);else if(k==0x80||k==0x90)keyUp(n)});
+   $('midi').textContent=midiIn.length?'MIDI: '+midiIn[0].name:'MIDI: не найден'};
+  a.onstatechange=upd;upd()
+ }catch{$('midi').textContent='MIDI: нет доступа'}}
+// ---- рисование
+const c=$('c'),x=c.getContext('2d');let W,H,keys;
+function layout(){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;
+ // на узком экране — только клавиши, которые нужны в этой пьесе
+ if(W<800||innerHeight<500){LO=Math.min(...notes.map(n=>n.m));HI=Math.max(...notes.map(n=>n.m));if(isB(LO))LO--;if(isB(HI))HI++}else{LO=36;HI=96}
+ let wc=0;for(let m=LO;m<=HI;m++)if(!isB(m))wc++;
+if(c.width!=Math.round(W*d)||c.height!=Math.round(H*d)){c.width=Math.round(W*d);c.height=Math.round(H*d)}x.setTransform(d,0,0,d,0,0);
+ const ww=W/wc,kh=Math.min(170,H*.36);keys={};let i=0;
+ for(let m=LO;m<=HI;m++)keys[m]=isB(m)?{x:i*ww-ww*.3,w:ww*.6,h:kh*.62}:{x:i++*ww,w:ww,h:kh};
+ return H-kh}
+const COL={R:'#34d399',L:'#60a5fa'};
+function draw(){
+ const ky=layout(),pb=Math.max(55,ky/5);x.clearRect(0,0,W,H);x.textAlign='center';
+ for(let i=0;i<=N;i++){const y=ky-(barS[i]-pos)*pb;if(y<0||y>ky)continue;x.fillStyle='#39415a';x.fillRect(0,y,W,1);x.fillStyle='#8b95ad';x.font='12px sans-serif';if(i<N)x.fillText(i+1,14,y-5)}
+ for(let m=Math.ceil(LO/12)*12;m<=HI;m+=12){x.fillStyle='#232838';x.fillRect(keys[m].x,0,1,ky)}
+ const lit={};
+ for(const n of notes){
+  const y1=ky-(n.s-pos)*pb,y0=ky-(n.e-pos)*pb;if(y1<0||y0>ky)continue;
+  const k=keys[n.m],on=mine(n);x.globalAlpha=on?1:.3;x.fillStyle=COL[n.h];
+  x.beginPath();x.roundRect(k.x+2,y0+3,k.w-4,Math.max(6,y1-y0-4),5);x.save();x.clip();x.fillRect(k.x,0,k.w,ky);x.restore();
+  if(y1-y0>20&&Math.min(y1,ky)-y0>18){x.fillStyle='#0b1220';x.font='600 '+Math.min(13,k.w*.42)+'px sans-serif';x.fillText(name(n.m),k.x+k.w/2,Math.min(y1,ky)-7,k.w-6)}
+  x.globalAlpha=1;if(playing&&n.s<=pos+1e-6&&n.e>pos&&on)lit[n.m]=COL[n.h]}
+ const g=groups[gi],wait=waiting?need(g).filter(m=>!hit.has(m)):[],now=performance.now();
+ for(const b of[false,true])for(let m=LO;m<=HI;m++){if(isB(m)!=b)continue;const k=keys[m];
+  x.fillStyle=wrong.get(m)>now?'#f87171':wait.includes(m)?'#fbbf24':pressed.has(m)?'#c4b5fd':lit[m]||(b?'#1e293b':'#f8fafc');
+  x.fillRect(k.x,ky,k.w-1,k.h);
+  if(!b){x.fillStyle='#475569';x.font=Math.min(12,k.w*.38)+'px sans-serif';x.fillText(name(m),k.x+k.w/2,H-8,k.w-4);if(m==60){x.fillStyle='#dc2626';x.beginPath();x.arc(k.x+k.w/2,H-28,4,0,7);x.fill()}}}
+ x.fillStyle='#ef4444';x.fillRect(0,ky-2,W,2);
+ sheet();
+ $('hint').textContent=!playing?'Красная точка — До первой октавы.'+(touch?'':' Пробел — старт, стрелки ← → — по тактам.'):waiting?'Нажми: '+wait.map(name).join(' + ')+(touch?' · дальше — касание над клавишами':' · без синтезатора — пробел'):'';
+ $('stat').textContent=`Такт ${barAt(Math.min(pos,END-.01))+1} из ${N}`+(learn()?` · верно ${good} · ошибок ${bad}`:'')}
+let curP=-1;const touch=matchMedia('(pointer:coarse)').matches;
+function sheet(){
+ const el=$('sheet');if(!$('showsheet').checked){el.style.display='none';return}el.style.display='';
+ const b=barAt(Math.min(pos,END-.01)),si=SYS.findLastIndex(s=>s.m<=b+1),s=SYS[si],i=b+1-s.m;
+ const z=Math.min(innerWidth/870,innerHeight*.24/152),im=$('img');
+ if(curP!=s.p){curP=s.p;im.src=IMG[s.p]}
+ const x0=s.bx[0]-14;el.style.width=870*z+'px';el.style.height=152*z+'px';
+ im.style.transform=`scale(${z})`;im.style.left=-x0*z+'px';im.style.top=-s.y*z+'px';
+ const a=i?s.bx[i]:s.bx[0]+(b?50:62),e=s.bx[i+1],f=(pos-barS[b])/(barS[b+1]-barS[b]);
+ $('hl').style.left=(a-x0)*z+'px';$('hl').style.width=(e-a)*z+'px';
+ $('cur').style.left=(a+8+(e-a-8)*Math.min(1,f)-x0)*z+'px'}
+$('img').onerror=()=>{$('showsheet').checked=false};
+// ---- управление
+const P=[[1,N,'Вся пьеса'],...SONG.sections.map(([a,b],i)=>[a,b,`${i+1}: такты ${a}–${b}`])];
+$('sect').innerHTML=P.map((p,i)=>`<option value="${i}">${p[2]}</option>`).join('');
+const restart=()=>{reset();seek(rs())};
+$('sect').onchange=e=>{const p=P[e.target.value];$('from').value=p[0];$('to').value=p[1];restart()};
+for(const id of['from','to'])$(id).onchange=()=>{let a=Math.round(Math.min(N,Math.max(1,+$('from').value||1))),b=Math.round(Math.min(N,Math.max(1,+$('to').value||N)));if(b<a)id=='from'?b=a:a=b;$('from').value=a;$('to').value=b;restart()};
+$('play').onclick=()=>{setPlay(!playing);if(playing&&small.matches)opts(false)};$('home').onclick=()=>{good=bad=0;restart()};
+$('bpm').oninput=()=>$('bpmv').textContent=$('bpm').value;
+for(const id of['mode','hands'])$(id).onchange=()=>{reset();seek(pos)};
+$('snd').onchange=()=>{silence();if($('snd').value=='midi'&&!midiOut)connect()};
+$('midi').onclick=connect;
+const small=matchMedia('(max-width:700px),(max-height:500px)');
+function opts(open){$('opts').hidden=!open;$('gear').setAttribute('aria-expanded',open);$('gear').textContent='Настройки '+(open?'▴':'▾')}
+$('gear').onclick=()=>opts($('opts').hidden);opts(!small.matches);
+small.onchange=()=>opts(!small.matches);
+if(!document.fullscreenEnabled)$('full').hidden=true;
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{});
+document.querySelectorAll('button,select,input[type=checkbox],input[type=range]').forEach(e=>e.addEventListener('change',()=>e.blur()));
+addEventListener('keydown',e=>{
+ if(/SELECT|INPUT/.test(e.target.tagName))return;
+ if(e.code=='Space'){e.preventDefault();if(e.repeat)return;if(playing&&learn())step();else setPlay(!playing)}
+ if(e.code=='ArrowLeft'||e.code=='ArrowRight'){e.preventDefault();const b=barAt(pos),n=e.code=='ArrowRight'?b+1:pos-barS[b]>.3?b:b-1;reset();seek(barS[Math.max(+$('from').value-1,Math.min(+$('to').value-1,n))])}});
+addEventListener('keyup',e=>{if(e.code=='Space'&&e.target.tagName=='BUTTON')e.preventDefault()});
+const ptr=new Map();
+c.onpointerdown=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top,ky=layout();if(py<ky){if(playing&&learn())step();return}let h=null;for(let m=LO;m<=HI;m++){const k=keys[m];if(px>=k.x&&px<k.x+k.w&&py<ky+k.h&&(h==null||isB(m)))h=m}if(h!=null){ptr.set(e.pointerId,h);keyDown(h,false)}};
+for(const t of['pointerup','pointercancel'])addEventListener(t,e=>{if(ptr.has(e.pointerId)){keyUp(ptr.get(e.pointerId));ptr.delete(e.pointerId)}});
+requestAnimationFrame(t=>{last=t;tick(t)});
+}
+</script></body></html>
