@@ -194,6 +194,19 @@ addEventListener('keyup',e=>{if(e.code=='Space'&&e.target.tagName=='BUTTON')e.pr
 const ptr=new Map();
 c.onpointerdown=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top,ky=layout();if(py<ky){if(playing&&learn())step();return}let h=null;for(let m=LO;m<=HI;m++){const k=keys[m];if(px>=k.x&&px<k.x+k.w&&py<ky+k.h&&(h==null||isB(m)))h=m}if(h!=null){ptr.set(e.pointerId,h);keyDown(h,false)}};
 for(const t of['pointerup','pointercancel'])addEventListener(t,e=>{if(ptr.has(e.pointerId)){keyUp(ptr.get(e.pointerId));ptr.delete(e.pointerId)}});
+// ---- настройки хранятся в браузере: общие для всех мелодий и отдельные для этой
+const KEEP={'piano':['mode','hands','snd','names','showsheet'],['piano:'+SONG.artist+' — '+SONG.title]:['bpm','sect','from','to','loop']};
+function save(){for(const k in KEEP)try{localStorage.setItem(k,JSON.stringify(Object.fromEntries(KEEP[k].map(i=>[i,$(i).type=='checkbox'?$(i).checked:$(i).value]))))}catch{}}
+function restore(){
+ for(const k in KEEP){let o;try{o=JSON.parse(localStorage.getItem(k))}catch{}
+  if(!o)continue;
+  for(const i of KEEP[k]){const e=$(i),v=o[i];if(v==null)continue;
+   if(e.type=='checkbox')e.checked=!!v;
+   else if(e.tagName!='SELECT'||[...e.options].some(p=>p.value==v))e.value=v}}
+ $('bpmv').textContent=$('bpm').value;
+ $('to').onchange(); // проверяет границы тактов и ставит в начало отрывка
+ if($('snd').value=='midi')connect()}
+$('opts').addEventListener('change',save);restore();
 // ---- не давать экрану гаснуть, пока занимаются; через 10 минут бездействия — отпустить
 let lock=null,asking=false,lastAct=Date.now(),lastPos=pos;
 function active(){lastAct=Date.now();awake()}
