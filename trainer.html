@@ -107,6 +107,7 @@ function tick(now){
  draw();requestAnimationFrame(tick)}
 const reset=()=>groups.forEach(g=>g.fired=false);
 function keyDown(m,fromMidi){
+ active();
  if(!fromMidi)pressed.set(m,voice(m,.7));else pressed.set(m,null);
  if(!playing||!learn())return;
  // клавишу можно нажать чуть раньше, чем нота дойдёт до клавиатуры
@@ -193,6 +194,21 @@ addEventListener('keyup',e=>{if(e.code=='Space'&&e.target.tagName=='BUTTON')e.pr
 const ptr=new Map();
 c.onpointerdown=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top,ky=layout();if(py<ky){if(playing&&learn())step();return}let h=null;for(let m=LO;m<=HI;m++){const k=keys[m];if(px>=k.x&&px<k.x+k.w&&py<ky+k.h&&(h==null||isB(m)))h=m}if(h!=null){ptr.set(e.pointerId,h);keyDown(h,false)}};
 for(const t of['pointerup','pointercancel'])addEventListener(t,e=>{if(ptr.has(e.pointerId)){keyUp(ptr.get(e.pointerId));ptr.delete(e.pointerId)}});
+// ---- не давать экрану гаснуть, пока занимаются; через 10 минут бездействия — отпустить
+let lock=null,asking=false,lastAct=Date.now(),lastPos=pos;
+function active(){lastAct=Date.now();awake()}
+async function awake(){
+ if(!navigator.wakeLock||asking)return;
+ const want=document.visibilityState=='visible'&&Date.now()-lastAct<6e5;
+ if(!want){if(lock)lock.release();return}
+ if(lock)return;
+ asking=true;
+ try{const l=await navigator.wakeLock.request('screen');lock=l;l.addEventListener('release',()=>{if(lock==l)lock=null})}catch{}
+ asking=false}
+for(const e of['pointerdown','keydown'])addEventListener(e,active);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible')active()});
+setInterval(()=>{if(pos!=lastPos){lastPos=pos;lastAct=Date.now()}awake()},5000);
+awake();
 requestAnimationFrame(t=>{last=t;tick(t)});
 }
 </script></body></html>
